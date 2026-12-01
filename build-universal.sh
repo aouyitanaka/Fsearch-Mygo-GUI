@@ -59,6 +59,12 @@ go tool mygo build -platform darwin/arm64
 echo "==> Building universal app"
 go tool mygo build -platform darwin/universal
 
+# The DMGs are already ad-hoc signed and ready to publish. Re-sign only the
+# local .app bundles with the self-signed identity so macOS keeps their Full
+# Disk Access grant across rebuilds; this does not touch the DMGs.
+echo "==> Re-signing local apps for stable TCC identity"
+bash sign-local.sh
+
 echo
 echo "==> Done:"
 ls -lh build/darwin-arm64/ build/darwin-universal/

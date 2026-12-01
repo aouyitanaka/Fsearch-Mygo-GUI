@@ -53,6 +53,16 @@ per-architecture binaries, and sets `MYGO_LDFLAGS=-macos=12.0.0` so the app also
 launches on macOS 12. The app's empty window shows the same query cheat sheet
 as the examples below.
 
+**Two signatures, on purpose.** MyGo signs the app and the DMG ad hoc during
+the build, so the published DMG opens on any Mac. After the build,
+`sign-local.sh` re-signs only the `.app` bundles in `build/` with the local
+self-signed certificate `PingPlace` (override with `LOCAL_SIGN_IDENTITY`).
+macOS keys Full Disk Access to the code identity, so a fixed identity keeps
+the grant across rebuilds; ad hoc apps get a fresh identity each build and
+you would have to re-grant it. If the identity is not installed, the script
+is a no-op and the ad-hoc app still runs. Run `bash sign-local.sh` alone to
+re-sign after replacing an app by hand.
+
 ## Things to know
 
 - **The first run indexes the whole disk**, whatever `$HOME` is: about a minute
@@ -93,4 +103,5 @@ as the examples below.
 | `format.go` | sizes, dates, counts |
 | `main_test.go` | view tests with a fake searcher |
 | `build-universal.sh` | one-shot arm64 + universal build and test |
+| `sign-local.sh` | re-sign local apps with the self-signed identity |
 | `resources/merge-fsearch.sh` | merge and ad-hoc sign the bundled fsearch |
