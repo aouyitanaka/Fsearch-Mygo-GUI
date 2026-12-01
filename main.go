@@ -63,6 +63,8 @@ type app struct {
 	query       string
 	mode        int
 	selectQuery bool // focus the search box and select its text on the next frame
+	escArmed    bool // Esc already selected the query; the next Esc clears it
+	focusResult bool // hand the keyboard focus to the results table next frame
 
 	rows     []row
 	sorted   []row
@@ -128,15 +130,26 @@ func (a *app) view(c *ui.Context) {
 	a.drain()
 	a.tick(c)
 
-	// Escape steps back: first out of a query, then out of the window.
-	// Handle it before building the field so the cleared value is what the
-	// input sees this frame. The launcher example in MyGo uses the same
-	// two-stage behavior.
+	// Escape steps back one stage at a time: select the query, then clear it
+	// and restore relevance, then hide the window. Handle it before building
+	// the field so the value the input sees is the one from this frame.
 	if c.Shortcut(0, ui.KeyEscape) {
-		if strings.TrimSpace(a.query) != "" {
+		switch {
+		case strings.TrimSpace(a.query) != "" && !a.escArmed:
+			// First Esc on a query: select it, ready to be typed over.
+			a.escArmed = true
+			a.selectQuery = true
+			a.searchInput.Focus()
+		case strings.TrimSpace(a.query) != "":
+			// Second Esc: clear the query and go back to fsearch's ranking.
 			a.resetQuery()
-		} else if a.hide != nil {
-			a.hide()
+		default:
+			// No query left: hide to the menu bar, also dropping any sort.
+			a.sort = ui.SortOrder{}
+			a.resort()
+			if a.hide != nil {
+				a.hide()
+			}
 		}
 	}
 
@@ -181,7 +194,25 @@ func (a *app) toolbar(c *ui.Context) ui.Element {
 				a.selectQuery = false
 				search.SetTextSelection(0, utf8.RuneCountInString(a.query))
 			}
+			// Down/Up from the search box jumps into the results and moves
+			// the highlight there. OnTextKey is the hook MyGo provides for
+			// keys that don't type text (arrows included); taking one keeps
+			// it out of the text editor. Once the table has the focus its own
+			// arrow handling takes over.
+			search.OnTextKey(func(k ui.TextKey) bool {
+				if k.Mods != 0 {
+					return false
+				}
+				switch k.Key {
+				case ui.KeyDown:
+					return a.moveSelection(1)
+				case ui.KeyUp:
+					return a.moveSelection(-1)
+				}
+				return false
+			})
 			if search.Changed() {
+				a.escArmed = false
 				if strings.TrimSpace(a.query) == "" {
 					a.resetQuery()
 				} else {
@@ -227,8 +258,31 @@ func (a *app) resetQuery() {
 	a.query = ""
 	a.pending = time.Time{}
 	a.sort = ui.SortOrder{}
+	a.escArmed = false
 	a.clear()
 	a.searchInput.Focus()
+}
+
+// moveSelection steps the highlighted row from the search box, handing the
+// keyboard to the results table on the next frame. The table's own arrow
+// handling then continues from this row.
+func (a *app) moveSelection(delta int) bool {
+	if len(a.sorted) == 0 {
+		return false
+	}
+	a.escArmed = false
+	to := a.selected + delta
+	if to < 0 {
+		to = 0
+	}
+	if to >= len(a.sorted) {
+		to = len(a.sorted) - 1
+	}
+	a.selected = to
+	a.chosen.Clear()
+	a.chosen.Add(a.sorted[to].Key)
+	a.focusResult = true
+	return true
 }
 
 // focusSearch is called whenever the window is shown by the global
@@ -236,6 +290,7 @@ func (a *app) resetQuery() {
 // lets the next keystroke replace the previous query.
 func (a *app) focusSearch() {
 	a.selectQuery = true
+	a.escArmed = false
 	a.searchInput.Focus()
 }
 
@@ -291,6 +346,14 @@ func (a *app) results(c *ui.Context) ui.Element {
 			ui.Text(c, formatTime(r.MTime)).TextColor(muted)
 		}
 	}).Label("Results")
+
+	// Down/Up pressed in the search box set focusResult; now that the table
+	// exists this frame, hand the keyboard to it so its own arrow keys keep
+	// moving the highlighted row.
+	if a.focusResult {
+		a.focusResult = false
+		a.table.Focus(c)
+	}
 
 	if table.Changed() && a.sortChanged() {
 		a.resort()
@@ -367,7 +430,7 @@ func (a *app) hint(c *ui.Context) ui.Element {
 			ui.Divider(c)
 			hintHeading(c, "QUICK ACCESS")
 			hintRow(c, "⌘⇧Space", "show FSearch from anywhere (menu-bar icon also works)")
-			hintRow(c, "Esc", "clear the query and restore relevance; press again to hide the window")
+			hintRow(c, "Esc", "select the query, press again to clear and restore relevance, once more to hide")
 			ui.Text(c, "Showing the window focuses the search box and selects the current query, so typing replaces it. Closing this window hides it to the menu bar and removes its Dock icon; the Dock icon returns when the window shows again. The index keeps updating in the background. Choose Quit from the menu-bar icon to exit.").TextColor(t.TextMuted).MaxWidth(760)
 
 			ui.Divider(c)
@@ -407,7 +470,7 @@ func (a *app) hint(c *ui.Context) ui.Element {
 
 			ui.Divider(c)
 			hintHeading(c, "RESULTS")
-			ui.Text(c, "Double-click or press Enter to open, or Space to Quick Look the selected file. Click a column header to sort; Relevance returns to fsearch's ranking. Cmd/Shift-click selects several rows; right-click opens, reveals in Finder or copies their paths.").TextColor(t.TextMuted).MaxWidth(760)
+			ui.Text(c, "Press Down or Up while typing to jump into the results and move the highlight; arrow keys then keep navigating it. Double-click or press Enter to open, or Space to Quick Look the selected file. Click a column header to sort; Relevance returns to fsearch's ranking. Cmd/Shift-click selects several rows; right-click opens, reveals in Finder or copies their paths.").TextColor(t.TextMuted).MaxWidth(760)
 
 			ui.Divider(c)
 			hintHeading(c, "FIRST RUN")

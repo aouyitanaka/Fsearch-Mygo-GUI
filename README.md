@@ -7,13 +7,16 @@ the whole-disk file search for macOS, written in Go with
 - **Name** mode: fuzzy, typo-tolerant file names as you type.
 - **Content** mode: search inside files through fsearch's trigram index.
 - Sortable, resizable table. Click a column header to sort, then **Relevance**
-  to return to fsearch's original ranking. Double-click or Enter opens a file;
-  Space shows it in macOS Quick Look. Right-click for *Open*, *Reveal in Finder*
-  and *Copy Path*. Cmd/Shift-click chooses several rows, which those actions
-  apply to together.
-- `Esc` clears the query and restores the relevance order; with an empty query
-  it hides the window. ⌘⇧Space (or the menu-bar icon) shows the window with
-  the search box focused and its text selected, so typing replaces the query.
+  to return to fsearch's original ranking. Down/Up in the search box jumps to
+  the results with the first row highlighted and focus on the table, so the
+  arrow keys keep navigating it. Double-click or Enter opens a file; Space
+  shows it in macOS Quick Look. Right-click for *Open*, *Reveal in Finder* and
+  *Copy Path*. Cmd/Shift-click chooses several rows, which those actions apply
+  to together.
+- `Esc` steps back one stage at a time: the first press selects the query (so
+  typing replaces it), the second clears it and restores the relevance order,
+  and a third with an empty query hides the window. ⌘⇧Space (or the menu-bar
+  icon) shows the window with the search box focused and its text selected.
 - The status bar shows fsearch's own search time, the index size, and progress
   while content is still being indexed.
 

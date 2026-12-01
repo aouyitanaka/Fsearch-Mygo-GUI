@@ -98,7 +98,8 @@ func TestHintCoversFsearchSyntax(t *testing.T) {
 		"mian.rs",
 		"Content mode is smart-case",
 		"removes its Dock icon",
-		"clear the query and restore relevance",
+		"select the query, press again to clear and restore relevance",
+		"jump into the results and move the highlight",
 	} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q in hint: %q", want, tt.Texts())
@@ -371,9 +372,9 @@ func TestQuickLookFallsBackOnUnsupported(t *testing.T) {
 	}
 }
 
-// Escape steps back one level at a time: out of the query first, restoring
-// fsearch's ranking, then out of the window.
-func TestEscapeClearsThenHides(t *testing.T) {
+// Escape steps back one stage at a time: first select the query, then clear
+// it and restore relevance, then hide the window.
+func TestEscapeSelectsClearsThenHides(t *testing.T) {
 	a := newApp(&fake{hits: sampleHits()})
 	a.query = "main"
 	a.rows = nameRows(NameResult{Hits: sampleHits()})
@@ -384,30 +385,50 @@ func TestEscapeClearsThenHides(t *testing.T) {
 
 	tt := ui.NewTester(a.view, 980, 640)
 	tt.Frame()
+
+	// First Escape selects the query: no clearing, no sort reset, no hide.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
-	if a.query != "" {
-		t.Errorf("query after Escape = %q, want empty", a.query)
+	if a.query != "main" {
+		t.Errorf("query after first Escape = %q, want main", a.query)
 	}
-	if a.sort != (ui.SortOrder{}) {
-		t.Errorf("sort after Escape = %+v, want none", a.sort)
-	}
-	if len(a.sorted) != 0 {
-		t.Errorf("rows after Escape = %d, want 0", len(a.sorted))
+	if a.sort.Column != "name" {
+		t.Errorf("sort after first Escape = %+v, want name", a.sort)
 	}
 	if hidden != 0 {
 		t.Fatalf("first Escape hid the window (%d times)", hidden)
 	}
+	if !a.escArmed {
+		t.Fatal("first Escape did not arm the clear stage")
+	}
 
+	// Second Escape clears the query and restores fsearch's ranking.
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.query != "" {
+		t.Errorf("query after second Escape = %q, want empty", a.query)
+	}
+	if a.sort != (ui.SortOrder{}) {
+		t.Errorf("sort after second Escape = %+v, want none", a.sort)
+	}
+	if len(a.sorted) != 0 {
+		t.Errorf("rows after second Escape = %d, want 0", len(a.sorted))
+	}
+	if hidden != 0 {
+		t.Fatalf("second Escape hid the window (%d times)", hidden)
+	}
+
+	// Third Escape hides to the menu bar.
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
 	if hidden != 1 {
-		t.Fatalf("second Escape hid the window %d times, want 1", hidden)
+		t.Fatalf("third Escape hid the window %d times, want 1", hidden)
 	}
 }
 
-func TestEscapeWithEmptyQueryHides(t *testing.T) {
+func TestEscapeWithEmptyQueryHidesAndResetsSort(t *testing.T) {
 	a := newApp(&fake{})
+	a.sort = ui.SortOrder{Column: "size"}
 	hidden := 0
 	a.hide = func() { hidden++ }
 	tt := ui.NewTester(a.view, 980, 640)
@@ -416,6 +437,90 @@ func TestEscapeWithEmptyQueryHides(t *testing.T) {
 	tt.Frame()
 	if hidden != 1 {
 		t.Fatalf("Escape hid the window %d times, want 1", hidden)
+	}
+	if a.sort != (ui.SortOrder{}) {
+		t.Errorf("sort after Escape = %+v, want none", a.sort)
+	}
+}
+
+// Down/Up in the search box jumps into the results, selecting the first row
+// and moving the keyboard focus to the table.
+func TestArrowFromSearchFocusesResults(t *testing.T) {
+	a := newApp(&fake{hits: sampleHits()})
+	a.query = "main"
+	a.rows = nameRows(NameResult{Hits: sampleHits()})
+	a.resort()
+	tt := ui.NewTester(a.view, 980, 640)
+	tt.Frame()
+	if err := tt.Click("Search files"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.Focused("Search files") {
+		t.Fatal("search field was not focused")
+	}
+
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.selected != 0 {
+		t.Fatalf("selected after Down = %d, want 0", a.selected)
+	}
+	if !a.chosen.Has(a.sorted[0].Key) {
+		t.Fatal("first row was not highlighted")
+	}
+	if !tt.Focused("Results") {
+		t.Fatal("results table did not get the focus")
+	}
+
+	// With the table focused, its own handling continues the navigation.
+	tt.Key(0, ui.KeyDown)
+	tt.Frame()
+	if a.selected != 1 {
+		t.Fatalf("selected after second Down = %d, want 1", a.selected)
+	}
+}
+
+// The first Escape selects the whole query, so typing replaces it rather
+// than appending. This is the point of the extra "select" stage.
+func TestEscapeFirstStageSelectsForOverwrite(t *testing.T) {
+	a := newApp(&fake{hits: sampleHits()})
+	a.query = "main"
+	a.rows = nameRows(NameResult{Hits: sampleHits()})
+	a.resort()
+	tt := ui.NewTester(a.view, 980, 640)
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if !tt.Focused("Search files") {
+		t.Fatal("search field did not keep focus after Escape")
+	}
+	tt.Type("x")
+	tt.Frame()
+	if a.query != "x" {
+		t.Fatalf("typing after first Escape = %q, want x (query replaced)", a.query)
+	}
+}
+
+// Activation selects the query for typing over, but Escape still starts at
+// the select stage: one Esc selects, the next clears.
+func TestActivationThenEscapeStages(t *testing.T) {
+	a := newApp(&fake{hits: sampleHits()})
+	a.query = "main"
+	a.rows = nameRows(NameResult{Hits: sampleHits()})
+	a.resort()
+	tt := ui.NewTester(a.view, 980, 640)
+	tt.Frame()
+	a.focusSearch()
+	tt.Frame()
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.query != "main" {
+		t.Fatalf("query after first Escape = %q, want main", a.query)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if a.query != "" {
+		t.Fatalf("query after second Escape = %q, want empty", a.query)
 	}
 }
 
