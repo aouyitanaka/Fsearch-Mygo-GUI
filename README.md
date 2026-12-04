@@ -6,13 +6,21 @@ the whole-disk file search for macOS, written in Go with
 
 - **Name** mode: fuzzy, typo-tolerant file names as you type.
 - **Content** mode: search inside files through fsearch's trigram index.
-- Sortable, resizable table. Click a column header to sort, then **Relevance**
-  to return to fsearch's original ranking. Down/Up in the search box jumps to
-  the results with the first row highlighted and focus on the table, so the
-  arrow keys keep navigating it. Double-click or Enter opens a file; Space
-  shows it in macOS Quick Look. Right-click for *Open*, *Reveal in Finder* and
-  *Copy Path*. Cmd/Shift-click chooses several rows, which those actions apply
-  to together.
+- Sortable, resizable table with a **Type** column taken from fsearch's own
+  `kind` field (Folder / File / Link). Click a column header to sort, then
+  **Relevance** to return to fsearch's original ranking. Down/Up in the search
+  box jumps to the results with the first row highlighted and focus on the
+  table, so the arrow keys keep navigating it. Double-click or Enter opens a
+  file; Space shows it in macOS Quick Look.
+- Right-click for *Open*, *Reveal in Finder*, *Delete*, *Copy Name* and
+  *Copy Path*. Cmd/Shift-click chooses several rows; every action applies to
+  all of them. *Copy Name* copies only the leaf names, *Copy Path* the full
+  paths, one per line. *Delete* asks for confirmation and then moves the items
+  to the Trash (it does not erase them). Whether a path can be removed is up
+  to the system: files without write permission, protected folders or items
+  on a volume without a Trash may fail, and the status bar reports the error.
+  On macOS 12/13 this uses Finder's AppleScript delete, which may need a
+  one-time Automation permission.
 - `Esc` steps back one stage at a time: the first press selects the query (so
   typing replaces it), the second clears it and restores the relevance order,
   and a third with an empty query hides the window. ⌘⇧Space (or the menu-bar
@@ -104,6 +112,7 @@ re-sign after replacing an app by hand.
 | `shell.go` | global shortcut, menu-bar icon, close-to-tray and Dock icon |
 | `client.go` | fsearch socket client, daemon start-up |
 | `format.go` | sizes, dates, counts |
+| `trash.go` | move files to the Trash (`/usr/bin/trash`, Finder fallback) |
 | `main_test.go` | view tests with a fake searcher |
 | `build-universal.sh` | one-shot arm64 + universal build and test |
 | `sign-local.sh` | re-sign local apps with the self-signed identity |

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -56,6 +57,9 @@ type app struct {
 	searcher        Searcher
 	preview         func(string) error
 	previewFallback func(string) error
+	copyText        func(string)
+	confirm         func(mygo.MessageOptions) (mygo.MessageResult, error)
+	trash           func([]string) error
 	hide            func()
 	win             *mygo.Window
 	searchInput     ui.Handle
@@ -90,7 +94,11 @@ type app struct {
 }
 
 func newApp(s Searcher) *app {
-	a := &app{searcher: s, selected: -1, preview: mygo.Shell.PreviewItem, previewFallback: quickLookWithQLManage}
+	a := &app{
+		searcher: s, selected: -1,
+		preview: mygo.Shell.PreviewItem, previewFallback: quickLookWithQLManage,
+		copyText: mygo.Clipboard.WriteText, confirm: mygo.Dialog.Message, trash: moveToTrash,
+	}
 	a.table.Selected = &a.selected
 	a.table.Selection = &a.chosen
 	a.table.Sort = &a.sort
@@ -120,6 +128,7 @@ func (a *app) columns() []ui.TableColumn {
 	}
 	return []ui.TableColumn{
 		{Title: "Name", ID: "name", Width: 260, MinWidth: 80, Sortable: true},
+		{Title: "Type", ID: "kind", Width: 72, Sortable: true},
 		{Title: "Folder", ID: "dir", Sortable: true},
 		{Title: "Size", ID: "size", Width: 90, Align: ui.End, Sortable: true},
 		{Title: "Modified", ID: "mtime", Width: 140, Sortable: true},
@@ -335,14 +344,16 @@ func (a *app) results(c *ui.Context) ui.Element {
 		case 0:
 			ui.Text(c, r.Name).SingleLine()
 		case 1:
-			ui.Text(c, r.Dir).SingleLine().TextColor(muted)
+			ui.Text(c, kindLabel(r.Kind)).TextColor(muted)
 		case 2:
-			if r.Kind == "dir" {
+			ui.Text(c, r.Dir).SingleLine().TextColor(muted)
+		case 3:
+			if isDirKind(r.Kind) {
 				ui.Text(c, "—").TextColor(muted)
 			} else {
 				ui.Text(c, formatSize(r.Size)).TextColor(muted)
 			}
-		case 3:
+		case 4:
 			ui.Text(c, formatTime(r.MTime)).TextColor(muted)
 		}
 	}).Label("Results")
@@ -390,9 +401,98 @@ func (a *app) resultMenu(m *ui.Menu) {
 		}
 	}
 	m.Separator()
-	if m.Item("Copy Path").Disabled(!has).Chosen() {
-		mygo.Clipboard.WriteText(strings.Join(paths, "\n"))
+	if m.Item("Delete").Disabled(!has).Tooltip("Move the selected items to the Trash").Danger().Chosen() {
+		go a.deleteChosen(paths)
 	}
+	m.Separator()
+	if m.Item("Copy Name").Disabled(!has).Chosen() {
+		a.copyText(strings.Join(chosenNames(paths), "\n"))
+	}
+	if m.Item("Copy Path").Disabled(!has).Chosen() {
+		a.copyText(strings.Join(paths, "\n"))
+	}
+}
+
+// chosenNames keeps just the leaf name of every chosen path. Several hits
+// in different folders can share a name, so names are not deduplicated.
+func chosenNames(paths []string) []string {
+	names := make([]string, 0, len(paths))
+	for _, p := range paths {
+		names = append(names, filepath.Base(p))
+	}
+	return names
+}
+
+// deleteChosen asks once, then moves all chosen rows to the Trash. Whether a
+// path can actually be removed is left to the system: permissions vary per
+// file, and the error is reported instead of guessing from file metadata.
+func (a *app) deleteChosen(paths []string) {
+	live := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if _, err := os.Lstat(p); err == nil {
+			live = append(live, p)
+		}
+	}
+	if len(live) == 0 {
+		a.apply(func() { a.err = "Selected items no longer exist" })
+		return
+	}
+
+	names := chosenNames(live)
+	detail := strings.Join(names, "\n")
+	if len(names) > 8 {
+		detail = strings.Join(names[:8], "\n") + fmt.Sprintf("\n…and %d more", len(names)-8)
+	}
+	res, err := a.confirm(mygo.MessageOptions{
+		Parent:             a.win,
+		Type:               mygo.MessageWarning,
+		Title:              "Move to Trash",
+		Message:            fmt.Sprintf("Move %d selected item(s) to the Trash?", len(live)),
+		Detail:             detail,
+		Buttons:            []string{"Cancel", "Move to Trash"},
+		DefaultButton:      0,
+		CancelButton:       0,
+		DestructiveButtons: []int{1},
+	})
+	if err != nil || res.Button != 1 {
+		return
+	}
+
+	err = a.trash(live)
+	// Index results can lag a deletion. Only drop rows the system confirms
+	// are gone; a failed item stays in the list with the error shown.
+	removed := make([]string, 0, len(live))
+	for _, p := range live {
+		if _, statErr := os.Lstat(p); os.IsNotExist(statErr) {
+			removed = append(removed, p)
+		}
+	}
+	a.apply(func() {
+		if len(removed) > 0 {
+			gone := make(map[string]bool, len(removed))
+			for _, p := range removed {
+				gone[p] = true
+			}
+			rows := a.rows[:0]
+			for _, r := range a.rows {
+				if !gone[r.Path] {
+					rows = append(rows, r)
+				}
+			}
+			a.rows = rows
+			a.resort()
+			a.selected = -1
+			a.chosen.Clear()
+		}
+		if err != nil {
+			a.err = "Move to Trash failed: " + err.Error()
+			return
+		}
+		a.err = ""
+		if len(removed) > 0 {
+			a.notice = fmt.Sprintf("Moved %d item(s) to the Trash", len(removed))
+		}
+	})
 }
 
 // chosenPaths returns the paths of the rows chosen, in the order the
@@ -431,6 +531,7 @@ func (a *app) hint(c *ui.Context) ui.Element {
 			hintHeading(c, "QUICK ACCESS")
 			hintRow(c, "⌘⇧Space", "show FSearch from anywhere (menu-bar icon also works)")
 			hintRow(c, "Esc", "select the query, press again to clear and restore relevance, once more to hide")
+			hintRow(c, "Right-click", "open, reveal, move to Trash, or copy the name/path of every chosen row")
 			ui.Text(c, "Showing the window focuses the search box and selects the current query, so typing replaces it. Closing this window hides it to the menu bar and removes its Dock icon; the Dock icon returns when the window shows again. The index keeps updating in the background. Choose Quit from the menu-bar icon to exit.").TextColor(t.TextMuted).MaxWidth(760)
 
 			ui.Divider(c)
@@ -509,6 +610,8 @@ func (a *app) statusBar(c *ui.Context) ui.Element {
 			ui.Text(c, "Searching…").TextColor(t.TextMuted)
 		case a.err != "":
 			ui.Text(c, a.err).TextColor(t.Danger).SingleLine()
+		case a.notice != "":
+			ui.Text(c, a.notice).TextColor(t.TextMuted).SingleLine()
 		case strings.TrimSpace(a.query) != "":
 			unit := "files"
 			if a.mode == modeContent {
@@ -669,6 +772,8 @@ func (a *app) resort() {
 		switch a.sort.Column {
 		case "name":
 			return strings.ToLower(r.Name), 0
+		case "kind":
+			return strings.ToLower(kindLabel(r.Kind)), 0
 		case "dir":
 			return strings.ToLower(r.Dir), 0
 		case "size":
@@ -741,6 +846,28 @@ func (a *app) open(p string) {
 
 func (a *app) reveal(p string) {
 	mygo.Shell.ShowItemInFolder(p)
+}
+
+// kindLabel renders fsearch's kind flag in the Type column. Unknown values
+// are passed through so a new kind is visible instead of being called a file.
+func kindLabel(kind string) string {
+	switch strings.ToLower(kind) {
+	case "dir", "folder":
+		return "Folder"
+	case "file":
+		return "File"
+	case "symlink", "link":
+		return "Link"
+	case "":
+		return "—"
+	default:
+		return kind
+	}
+}
+
+func isDirKind(kind string) bool {
+	k := strings.ToLower(kind)
+	return k == "dir" || k == "folder"
 }
 
 func nameRows(res NameResult) []row {

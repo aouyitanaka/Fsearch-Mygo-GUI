@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -100,6 +101,7 @@ func TestHintCoversFsearchSyntax(t *testing.T) {
 		"removes its Dock icon",
 		"select the query, press again to clear and restore relevance",
 		"jump into the results and move the highlight",
+		"copy the name/path of every chosen row",
 	} {
 		if !tt.HasText(want) {
 			t.Errorf("missing %q in hint: %q", want, tt.Texts())
@@ -562,6 +564,220 @@ func TestFormat(t *testing.T) {
 	}
 	if got := formatCount(8_300_000); !strings.HasPrefix(got, "8.3") {
 		t.Errorf("formatCount = %q", got)
+	}
+}
+
+func TestKindLabel(t *testing.T) {
+	for in, want := range map[string]string{
+		"dir": "Folder", "folder": "Folder", "DIR": "Folder",
+		"file": "File", "FILE": "File",
+		"symlink": "Link", "link": "Link",
+		"": "—", "weird": "weird",
+	} {
+		if got := kindLabel(in); got != want {
+			t.Errorf("kindLabel(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if !isDirKind("dir") || !isDirKind("folder") || isDirKind("file") {
+		t.Error("isDirKind misclassified a kind")
+	}
+}
+
+// fsearch already tells us whether a hit is a folder; that has to be visible
+// in the list, not just hidden in the Size column.
+func TestResultTypeColumn(t *testing.T) {
+	a := newApp(&fake{hits: sampleHits()})
+	a.query = "main"
+	a.rows = nameRows(NameResult{Hits: sampleHits()})
+	a.resort()
+	tt := ui.NewTester(a.view, 980, 640)
+	tt.Frame()
+	for _, want := range []string{"Type", "Folder", "File"} {
+		if !tt.HasText(want) {
+			t.Errorf("missing %q in %q", want, tt.Texts())
+		}
+	}
+	if a.sorted[2].Kind != "dir" {
+		t.Errorf("nameRows lost the kind: %+v", a.sorted[2])
+	}
+}
+
+func TestResultMenuCopiesNamesAndPathsForMultiSelect(t *testing.T) {
+	a := newApp(&fake{hits: sampleHits()})
+	a.query = "main"
+	a.rows = nameRows(NameResult{Hits: sampleHits()})
+	a.resort()
+	var copied string
+	a.copyText = func(s string) { copied = s }
+	tt := ui.NewTester(a.view, 980, 640)
+	tt.Frame()
+
+	// Choose the first and third rows, then right-click one of them: a
+	// right-click on an already chosen row keeps the whole selection.
+	a.chosen.Add(a.sorted[0].Key)
+	a.chosen.Add(a.sorted[2].Key)
+	tt.Frame()
+	if err := tt.RightClick("main.rs"); err != nil {
+		t.Fatal(err)
+	}
+	menu := strings.Join(tt.Menu(), " ")
+	for _, want := range []string{"Delete", "Copy Name", "Copy Path"} {
+		if !strings.Contains(menu, want) {
+			t.Errorf("menu %q has no %q", menu, want)
+		}
+	}
+
+	if err := tt.ChooseMenuItem("Copy Name"); err != nil {
+		t.Fatal(err)
+	}
+	if want := "main.rs\nmain"; copied != want {
+		t.Errorf("Copy Name = %q, want %q", copied, want)
+	}
+
+	if err := tt.RightClick("main.rs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Copy Path"); err != nil {
+		t.Fatal(err)
+	}
+	want := "/Users/ada/Developer/fsearch/src/main.rs\n/Users/ada/Documents/main"
+	if copied != want {
+		t.Errorf("Copy Path = %q, want %q", copied, want)
+	}
+}
+
+// waitFor keeps the headless frame pumping while a menu action works on a
+// goroutine, so queued apply() changes are visible to the assertions.
+func waitFor(t *testing.T, tt *ui.Tester, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if cond() {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("condition was not met")
+}
+
+func TestDeleteAsksBeforeTrashing(t *testing.T) {
+	dir := t.TempDir()
+	first := filepath.Join(dir, "one.txt")
+	second := filepath.Join(dir, "two.txt")
+	if err := os.WriteFile(first, []byte("a"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("b"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hits := []Hit{{Kind: "file", Path: first}, {Kind: "file", Path: second}}
+	a := newApp(&fake{hits: hits})
+	a.query = "txt"
+	a.rows = nameRows(NameResult{Hits: hits})
+	a.resort()
+	a.chosen.Add(a.sorted[0].Key)
+	a.chosen.Add(a.sorted[1].Key)
+
+	asked := make(chan mygo.MessageOptions, 1)
+	answer := make(chan int, 1)
+	a.confirm = func(o mygo.MessageOptions) (mygo.MessageResult, error) {
+		asked <- o
+		return mygo.MessageResult{Button: <-answer}, nil
+	}
+	trashed := make(chan []string, 1)
+	a.trash = func(paths []string) error {
+		trashed <- paths
+		for _, p := range paths {
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	tt := ui.NewTester(a.view, 980, 640)
+	tt.Frame()
+
+	if err := tt.RightClick("one.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Delete"); err != nil {
+		t.Fatal(err)
+	}
+	opts := <-asked
+	if opts.Type != mygo.MessageWarning || len(opts.Buttons) != 2 || opts.CancelButton != 0 {
+		t.Errorf("bad confirmation dialog: %+v", opts)
+	}
+	if !strings.Contains(opts.Detail, "one.txt") || !strings.Contains(opts.Detail, "two.txt") {
+		t.Errorf("confirmation detail misses names: %q", opts.Detail)
+	}
+	answer <- 0 // Cancel.
+	select {
+	case paths := <-trashed:
+		t.Fatalf("trashed without confirmation: %v", paths)
+	case <-time.After(100 * time.Millisecond):
+	}
+	for _, p := range []string{first, second} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("cancel removed %s: %v", p, err)
+		}
+	}
+
+	if err := tt.RightClick("one.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Delete"); err != nil {
+		t.Fatal(err)
+	}
+	<-asked
+	answer <- 1 // Move to Trash.
+	select {
+	case paths := <-trashed:
+		if len(paths) != 2 {
+			t.Errorf("trashed %d paths, want 2", len(paths))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("trash was not called")
+	}
+	waitFor(t, tt, func() bool { return len(a.rows) == 0 })
+	if !tt.HasText("Moved 2 item(s) to the Trash") {
+		t.Errorf("no success notice in %q", tt.Texts())
+	}
+}
+
+func TestDeleteReportsFailure(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "locked.txt")
+	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := newApp(&fake{hits: []Hit{{Kind: "file", Path: p}}})
+	a.query = "locked"
+	a.rows = nameRows(NameResult{Hits: []Hit{{Kind: "file", Path: p}}})
+	a.resort()
+	a.chosen.Add(a.sorted[0].Key)
+	a.confirm = func(mygo.MessageOptions) (mygo.MessageResult, error) {
+		return mygo.MessageResult{Button: 1}, nil
+	}
+	a.trash = func([]string) error { return errors.New("permission denied") }
+	tt := ui.NewTester(a.view, 980, 640)
+	tt.Frame()
+	if err := tt.RightClick("locked.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("Delete"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, tt, func() bool { return strings.Contains(strings.Join(tt.Texts(), " "), "permission denied") })
+	if len(a.rows) != 1 {
+		t.Errorf("failed delete dropped the row: %d left", len(a.rows))
+	}
+}
+
+func TestAppleScriptString(t *testing.T) {
+	in := `/tmp/a "b"\c` + "\n" + "d\te"
+	want := `"/tmp/a \"b\"\\c" & (ASCII character 10) & "d" & (ASCII character 9) & "e"`
+	if got := appleScriptString(in); got != want {
+		t.Errorf("appleScriptString(%q) = %q, want %q", in, got, want)
 	}
 }
 
