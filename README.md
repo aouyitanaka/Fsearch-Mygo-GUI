@@ -85,6 +85,12 @@ re-sign after replacing an app by hand.
 - **Close hides, Quit exits**: closing the window hides it to the menu bar and
   removes the Dock icon; ⌘⇧Space (or the menu-bar icon) shows it again and
   restores the Dock icon. The fsearch daemon keeps indexing while hidden.
+- **Open at Login**: the menu-bar icon's right-click menu has an *Open at
+  Login* checkbox. It is turned on the first time the app runs from a real
+  `.app` bundle; later choices are kept. On macOS 13+ this registers a login
+  item (System Settings › General › Login Items) and may need approval; on
+  macOS 12 it writes a launch agent. `mygo dev` has no bundle, so it cannot
+  register and leaves the setting untouched.
 - **Query syntax** is fsearch's. Examples:
   `fsearch 'readme in:~/Developer'`,
   `fsearch 'type:image size:>5mb mtime:<7d'`,
@@ -109,7 +115,7 @@ re-sign after replacing an app by hand.
 | File | |
 | --- | --- |
 | `main.go` | state, view, search flow (debounce, stale answers dropped) |
-| `shell.go` | global shortcut, menu-bar icon, close-to-tray and Dock icon |
+| `shell.go` | global shortcut, menu-bar icon, open-at-login, close-to-tray and Dock icon |
 | `client.go` | fsearch socket client, daemon start-up |
 | `format.go` | sizes, dates, counts |
 | `trash.go` | move files to the Trash (`/usr/bin/trash`, Finder fallback) |

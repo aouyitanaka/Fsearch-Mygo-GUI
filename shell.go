@@ -7,6 +7,8 @@ import (
 	"image/draw"
 	"image/png"
 	"log"
+	"os"
+	"path/filepath"
 	"runtime"
 
 	"github.com/egoist/mygo"
@@ -26,15 +28,87 @@ var hotkeys = []string{
 // quitting lets the window's OnClose pass the close through to a real quit.
 var quitting bool
 
+// loginState wraps the system's open-at-login setting. setupShell uses the
+// real one; tests replace the functions to avoid changing a login item.
+type loginState struct {
+	enabled func() bool
+	set     func(bool) error
+	marker  func() (string, error)
+}
+
+func systemLoginState() loginState {
+	return loginState{
+		enabled: mygo.App.OpenAtLogin,
+		set:     mygo.App.SetOpenAtLogin,
+		marker: func() (string, error) {
+			dir, err := mygo.App.Path(mygo.PathUserData)
+			if err != nil {
+				return "", err
+			}
+			return filepath.Join(dir, "login-item-initialized"), nil
+		},
+	}
+}
+
+// loginMenuItems builds the tray menu. The checkbox shows whether the app
+// currently opens at login, and clicking it changes that setting. On failure
+// the check is rolled back so the menu matches the system, not the wish.
+func loginMenuItems(s loginState, win *mygo.Window, onShow func()) []*mygo.MenuItem {
+	return []*mygo.MenuItem{
+		{Label: "Show FSearch", Click: func(*mygo.MenuItem, *mygo.Window) { showWindow(win, onShow) }},
+		mygo.Separator(),
+		{
+			Label: "Open at Login", Type: mygo.MenuItemCheckbox, ID: "login",
+			Checked: s.enabled(),
+			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
+				if err := s.set(it.IsChecked()); err != nil {
+					log.Printf("open at login: %v", err)
+					it.SetChecked(!it.IsChecked())
+				}
+			},
+		},
+		mygo.Separator(),
+		{Role: mygo.RoleQuit},
+	}
+}
+
+// enableDefaultLoginItem turns on open-at-login on the first run only. The
+// marker keeps a later choice in the menu from being overwritten on restart.
+// `mygo dev` has no app bundle and cannot register, so it leaves the marker
+// absent and tries again from a real build.
+func enableDefaultLoginItem(s loginState) {
+	path, err := s.marker()
+	if err != nil {
+		log.Printf("open at login: %v", err)
+		return
+	}
+	if _, err := os.Stat(path); err == nil {
+		return
+	}
+	if err := s.set(true); err != nil {
+		log.Printf("open at login: %v", err)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		log.Printf("open at login: %v", err)
+		return
+	}
+	if err := os.WriteFile(path, []byte("1"), 0o644); err != nil {
+		log.Printf("open at login: %v", err)
+	}
+}
+
 // setupShell turns the app into a menu-bar resident with a global hotkey:
 //   - a template icon in the macOS menu bar (left click toggles the window,
-//     right click opens a menu with Show and Quit);
+//     right click opens a menu with Show, Open at Login and Quit);
 //   - a global shortcut that shows the window and focuses its search field
 //     from anywhere, with the current query selected for quick replacement;
 //   - closing the window hides it and its Dock icon instead of quitting, so
 //     fsearch's status and the search state survive; the Dock icon returns
 //     when the window shows again, and only Quit (menu or Cmd+Q) exits.
 func setupShell(win *mygo.Window, onShow func()) {
+	s := systemLoginState()
+	enableDefaultLoginItem(s)
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		Icon:           trayIcon(),
 		IconIsTemplate: true,
@@ -44,11 +118,7 @@ func setupShell(win *mygo.Window, onShow func()) {
 		log.Printf("menu bar icon: %v", err)
 	} else {
 		tray.OnClick(func() { toggleWindow(win, onShow) })
-		menu := mygo.NewMenu([]*mygo.MenuItem{
-			{Label: "Show FSearch", Click: func(*mygo.MenuItem, *mygo.Window) { showWindow(win, onShow) }},
-			mygo.Separator(),
-			{Role: mygo.RoleQuit},
-		})
+		menu := mygo.NewMenu(loginMenuItems(s, win, onShow))
 		// On macOS a TrayOptions.Menu would swallow the primary click, so
 		// install it only for the right-click popup, then remove it.
 		if runtime.GOOS == "darwin" {
