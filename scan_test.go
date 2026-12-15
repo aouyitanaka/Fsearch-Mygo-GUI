@@ -65,6 +65,49 @@ func TestScanMenuHasThreeItems(t *testing.T) {
 	}
 }
 
+// The main menu bar is a different menu from the tray popup: Scan has to be
+// a top-level entry alongside the standard macOS menus, with the same three
+// actions wired to the same dispatcher.
+func TestAppMenuHasScanEntry(t *testing.T) {
+	var got []int
+	items := appMenuItems(func(kind int) { got = append(got, kind) })
+	wantRoles := []mygo.MenuRole{
+		mygo.RoleAppMenu, mygo.RoleFileMenu, mygo.RoleEditMenu,
+		mygo.RoleViewMenu, "", mygo.RoleWindowMenu,
+	}
+	if len(items) != len(wantRoles) {
+		t.Fatalf("app menu items = %d, want %d", len(items), len(wantRoles))
+	}
+	for i, role := range wantRoles {
+		if items[i].Role != role {
+			t.Errorf("item %d role = %q, want %q", i, items[i].Role, role)
+		}
+	}
+	scan := items[4]
+	if scan.Label != "Scan" || scan.ID != "scan-menu" || len(scan.Submenu) != 3 {
+		t.Fatalf("top-level Scan menu = %+v", scan)
+	}
+	for _, it := range scan.Submenu {
+		it.Click(it, nil)
+	}
+	want := []int{scanFolders, scanAll, scanResults}
+	if len(got) != len(want) {
+		t.Fatalf("clicks = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("click %d = %d, want %d", i, got[i], want[i])
+		}
+	}
+	// MyGo expands menu roles when the template becomes a native menu; Scan
+	// must survive that step with its three actions intact.
+	menu := mygo.NewMenu(appMenuItems(func(int) {}))
+	built := menu.Items()[4]
+	if built.Label != "Scan" || len(built.Submenu) != 3 {
+		t.Errorf("built Scan menu = %+v", built)
+	}
+}
+
 func TestDoRescanNoStacking(t *testing.T) {
 	a := newApp(&fake{})
 	calls := make(chan []string, 4)

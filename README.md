@@ -49,12 +49,6 @@ index fresh after the app closes.
   cp target/release/fsearch /path/to/Fsearch-Mygo-GUI/resources/
   ```
 
-  For local development on the `feat/rescan` checkout, `./local-build.sh`
-  (add `--universal` for both slices) builds and signs with the local
-  `PingPlace` identity, then runs `fsearch install`, which copies the binary
-  to `~/.local/bin/fsearch`. Use `--no-install` if you only want the signed
-  build in `target/`.
-
 ## Run
 
 ```sh
@@ -97,8 +91,8 @@ re-sign after replacing an app by hand.
   item (System Settings › General › Login Items) and may need approval; on
   macOS 12 it writes a launch agent. `mygo dev` has no bundle, so it cannot
   register and leaves the setting untouched.
-- **Scan** (menu-bar icon): *Rescan folders…* opens a dialog to paste one
-  folder per line; *Rescan everything* re-lists the whole disk; *Rescan
+- **Scan** (menu-bar icon and the app menu bar next to View):
+  *Rescan folders…* opens a dialog to paste one folder per line; *Rescan everything* re-lists the whole disk; *Rescan
   results* re-scans the distinct folders of the current result list (each
   file's parent, each folder row itself). The bundled fsearch also has
   `fsearch rescan [path...]` with the same behavior. A rescan is independent

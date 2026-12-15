@@ -61,6 +61,31 @@ const (
 	scanResults
 )
 
+// scanMenuItems is shared by the tray popup and the application menu bar,
+// so both expose the same three rescan actions with the same IDs. Each call
+// builds fresh items: MyGo attaches state and parent menus to the templates.
+func scanMenuItems(onScan func(int)) []*mygo.MenuItem {
+	return []*mygo.MenuItem{
+		{Label: "Rescan folders…", ID: "scan-folders", Click: func(*mygo.MenuItem, *mygo.Window) { onScan(scanFolders) }},
+		{Label: "Rescan everything", ID: "scan-all", Click: func(*mygo.MenuItem, *mygo.Window) { onScan(scanAll) }},
+		{Label: "Rescan results", ID: "scan-results", Click: func(*mygo.MenuItem, *mygo.Window) { onScan(scanResults) }},
+	}
+}
+
+// appMenuItems builds the macOS application menu: the standard File/Edit/
+// View/Window menus MyGo installs by default, plus a top-level Scan menu.
+// Setting a menu replaces the default one, so the roles have to be repeated.
+func appMenuItems(onScan func(int)) []*mygo.MenuItem {
+	return []*mygo.MenuItem{
+		{Role: mygo.RoleAppMenu},
+		{Role: mygo.RoleFileMenu},
+		{Role: mygo.RoleEditMenu},
+		{Role: mygo.RoleViewMenu},
+		{Label: "Scan", ID: "scan-menu", Submenu: scanMenuItems(onScan)},
+		{Role: mygo.RoleWindowMenu},
+	}
+}
+
 func loginMenuItems(s loginState, win *mygo.Window, onShow func(), onScan func(int)) []*mygo.MenuItem {
 	return []*mygo.MenuItem{
 		{Label: "Show FSearch", Click: func(*mygo.MenuItem, *mygo.Window) { showWindow(win, onShow) }},
@@ -76,14 +101,7 @@ func loginMenuItems(s loginState, win *mygo.Window, onShow func(), onScan func(i
 			},
 		},
 		mygo.Separator(),
-		{
-			Label: "Scan",
-			Submenu: []*mygo.MenuItem{
-				{Label: "Rescan folders…", ID: "scan-folders", Click: func(*mygo.MenuItem, *mygo.Window) { onScan(scanFolders) }},
-				{Label: "Rescan everything", ID: "scan-all", Click: func(*mygo.MenuItem, *mygo.Window) { onScan(scanAll) }},
-				{Label: "Rescan results", ID: "scan-results", Click: func(*mygo.MenuItem, *mygo.Window) { onScan(scanResults) }},
-			},
-		},
+		{Label: "Scan", Submenu: scanMenuItems(onScan)},
 		mygo.Separator(),
 		{Role: mygo.RoleQuit},
 	}
@@ -124,6 +142,11 @@ func enableDefaultLoginItem(s loginState) {
 //     fsearch's status and the search state survive; the Dock icon returns
 //     when the window shows again, and only Quit (menu or Cmd+Q) exits.
 func setupShell(win *mygo.Window, onShow func(), onScan func(int)) {
+	// The application menu bar (File / Edit / View / Window) is separate from
+	// the tray popup; install our own copy with Scan beside those menus.
+	if runtime.GOOS == "darwin" {
+		mygo.App.SetMenu(mygo.NewMenu(appMenuItems(onScan)))
+	}
 	s := systemLoginState()
 	enableDefaultLoginItem(s)
 	tray, err := mygo.NewTray(mygo.TrayOptions{
