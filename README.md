@@ -49,6 +49,12 @@ index fresh after the app closes.
   cp target/release/fsearch /path/to/Fsearch-Mygo-GUI/resources/
   ```
 
+  For local development on the `feat/rescan` checkout, `./local-build.sh`
+  (add `--universal` for both slices) builds and signs with the local
+  `PingPlace` identity, then runs `fsearch install`, which copies the binary
+  to `~/.local/bin/fsearch`. Use `--no-install` if you only want the signed
+  build in `target/`.
+
 ## Run
 
 ```sh
