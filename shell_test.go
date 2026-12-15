@@ -31,7 +31,7 @@ func findLoginItem(items []*mygo.MenuItem) *mygo.MenuItem {
 
 func TestLoginMenuItemChecked(t *testing.T) {
 	for _, on := range []bool{true, false} {
-		items := loginMenuItems(testLoginState(t.TempDir(), on, nil, &[]bool{}), nil, nil)
+		items := loginMenuItems(testLoginState(t.TempDir(), on, nil, &[]bool{}), nil, nil, nil)
 		it := findLoginItem(items)
 		if it == nil {
 			t.Fatal("no Open at Login item in the menu")
@@ -47,7 +47,7 @@ func TestLoginMenuItemChecked(t *testing.T) {
 func TestLoginMenuItemClickSetsNewState(t *testing.T) {
 	var calls []bool
 	s := testLoginState(t.TempDir(), true, nil, &calls)
-	it := findLoginItem(loginMenuItems(s, nil, nil))
+	it := findLoginItem(loginMenuItems(s, nil, nil, nil))
 	it.SetChecked(false)
 	it.Click(it, nil)
 	if len(calls) != 1 || calls[0] != false {
@@ -58,7 +58,7 @@ func TestLoginMenuItemClickSetsNewState(t *testing.T) {
 func TestLoginMenuItemRollsBackOnFailure(t *testing.T) {
 	var calls []bool
 	s := testLoginState(t.TempDir(), true, errors.New("denied"), &calls)
-	it := findLoginItem(loginMenuItems(s, nil, nil))
+	it := findLoginItem(loginMenuItems(s, nil, nil, nil))
 	it.SetChecked(false)
 	it.Click(it, nil)
 	if !it.IsChecked() {

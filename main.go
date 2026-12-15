@@ -60,12 +60,14 @@ type app struct {
 	copyText        func(string)
 	confirm         func(mygo.MessageOptions) (mygo.MessageResult, error)
 	trash           func([]string) error
+	rescan          func([]string) (bool, bool, error) // started, busy, err
 	hide            func()
 	win             *mygo.Window
 	searchInput     ui.Handle
 
 	query       string
 	mode        int
+	rescanning  bool // a rescan request is in flight; do not queue another
 	selectQuery bool // focus the search box and select its text on the next frame
 	escArmed    bool // Esc already selected the query; the next Esc clears it
 	focusResult bool // hand the keyboard focus to the results table next frame
@@ -99,6 +101,9 @@ func newApp(s Searcher) *app {
 		preview: mygo.Shell.PreviewItem, previewFallback: quickLookWithQLManage,
 		copyText: mygo.Clipboard.WriteText, confirm: mygo.Dialog.Message, trash: moveToTrash,
 	}
+	// main() replaces this with the daemon client's Rescan; tests inject a
+	// fake so no daemon is needed.
+	a.rescan = func([]string) (bool, bool, error) { return false, false, errors.New("rescan unavailable") }
 	a.table.Selected = &a.selected
 	a.table.Selection = &a.chosen
 	a.table.Sort = &a.sort
@@ -519,6 +524,66 @@ func (a *app) chosenPaths() []string {
 	return paths
 }
 
+// resultDirs returns the distinct folders the current result list lives in:
+// for a file its parent, for a directory row the directory itself. Order
+// follows the table so a rescan walks them in a predictable sequence.
+func (a *app) resultDirs() []string {
+	var dirs []string
+	seen := make(map[string]bool)
+	for _, r := range a.sorted {
+		d := r.Dir
+		if isDirKind(r.Kind) {
+			d = r.Path
+		}
+		if d != "" && !seen[d] {
+			seen[d] = true
+			dirs = append(dirs, d)
+		}
+	}
+	return dirs
+}
+
+// doRescan sends one rescan request. The daemon refuses overlapping scans;
+// we also latch locally so a double click cannot queue a second one before
+// the daemon's busy answer comes back.
+func (a *app) doRescan(paths []string) {
+	if a.rescanning {
+		a.notice = "A rescan is already running"
+		return
+	}
+	a.rescanning = true
+	a.notice = "Scanning…"
+	go func() {
+		started, busy, err := a.rescan(paths)
+		a.apply(func() {
+			a.rescanning = false
+			switch {
+			case err != nil:
+				a.err = "Rescan failed: " + err.Error()
+				a.notice = ""
+			case busy:
+				a.notice = "A rescan is already running"
+			case started:
+				if len(paths) == 0 {
+					a.notice = "Full rescan started"
+				} else {
+					a.notice = fmt.Sprintf("Rescanning %d folders", len(paths))
+				}
+				a.err = ""
+				// Results may change once the scan finishes; re-run the query
+				// after a short pause so the list catches up.
+				time.AfterFunc(2*time.Second, func() {
+					a.apply(func() {
+						if strings.TrimSpace(a.query) != "" {
+							a.pending = time.Now().Add(-debounce)
+						}
+					})
+				})
+			}
+		})
+	}()
+}
+
 func (a *app) hint(c *ui.Context) ui.Element {
 	t := c.Theme()
 	return ui.Scroll(c).Fill().Children(func() {
@@ -928,7 +993,11 @@ func main() {
 			StateKey:  "main",
 			Content:   ui.View(a.view),
 		})
-		setupShell(a.win, a.focusSearch)
+		client, ok := a.searcher.(*Client)
+		if ok {
+			a.rescan = func(paths []string) (bool, bool, error) { return client.Rescan(paths) }
+		}
+		setupShell(a.win, a.focusSearch, a.handleScan)
 		go a.refreshStatus()
 	})
 	if err := mygo.App.Run(); err != nil {

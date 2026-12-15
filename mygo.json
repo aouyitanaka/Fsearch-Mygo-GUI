@@ -1,7 +1,7 @@
 {
   "name": "Fsearch-Mygo-GUI",
   "identifier": "com.example.fsearchmygogui",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "out": "build",
   "resourcesExclude": ["fsearch", "merge-fsearch.sh"]
 }

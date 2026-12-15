@@ -53,7 +53,15 @@ func systemLoginState() loginState {
 // loginMenuItems builds the tray menu. The checkbox shows whether the app
 // currently opens at login, and clicking it changes that setting. On failure
 // the check is rolled back so the menu matches the system, not the wish.
-func loginMenuItems(s loginState, win *mygo.Window, onShow func()) []*mygo.MenuItem {
+// Scan menu actions, passed in by main so the shell need not know the
+// search state or the daemon client.
+const (
+	scanFolders = iota
+	scanAll
+	scanResults
+)
+
+func loginMenuItems(s loginState, win *mygo.Window, onShow func(), onScan func(int)) []*mygo.MenuItem {
 	return []*mygo.MenuItem{
 		{Label: "Show FSearch", Click: func(*mygo.MenuItem, *mygo.Window) { showWindow(win, onShow) }},
 		mygo.Separator(),
@@ -65,6 +73,15 @@ func loginMenuItems(s loginState, win *mygo.Window, onShow func()) []*mygo.MenuI
 					log.Printf("open at login: %v", err)
 					it.SetChecked(!it.IsChecked())
 				}
+			},
+		},
+		mygo.Separator(),
+		{
+			Label: "Scan",
+			Submenu: []*mygo.MenuItem{
+				{Label: "Rescan folders…", ID: "scan-folders", Click: func(*mygo.MenuItem, *mygo.Window) { onScan(scanFolders) }},
+				{Label: "Rescan everything", ID: "scan-all", Click: func(*mygo.MenuItem, *mygo.Window) { onScan(scanAll) }},
+				{Label: "Rescan results", ID: "scan-results", Click: func(*mygo.MenuItem, *mygo.Window) { onScan(scanResults) }},
 			},
 		},
 		mygo.Separator(),
@@ -106,7 +123,7 @@ func enableDefaultLoginItem(s loginState) {
 //   - closing the window hides it and its Dock icon instead of quitting, so
 //     fsearch's status and the search state survive; the Dock icon returns
 //     when the window shows again, and only Quit (menu or Cmd+Q) exits.
-func setupShell(win *mygo.Window, onShow func()) {
+func setupShell(win *mygo.Window, onShow func(), onScan func(int)) {
 	s := systemLoginState()
 	enableDefaultLoginItem(s)
 	tray, err := mygo.NewTray(mygo.TrayOptions{
@@ -118,7 +135,7 @@ func setupShell(win *mygo.Window, onShow func()) {
 		log.Printf("menu bar icon: %v", err)
 	} else {
 		tray.OnClick(func() { toggleWindow(win, onShow) })
-		menu := mygo.NewMenu(loginMenuItems(s, win, onShow))
+		menu := mygo.NewMenu(loginMenuItems(s, win, onShow, onScan))
 		// On macOS a TrayOptions.Menu would swallow the primary click, so
 		// install it only for the right-click popup, then remove it.
 		if runtime.GOOS == "darwin" {

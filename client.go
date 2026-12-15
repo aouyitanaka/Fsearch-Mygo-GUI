@@ -47,6 +47,7 @@ type Status struct {
 	IndexBytes      int    `json:"index_bytes"`
 	ContentBytes    int    `json:"content_bytes"`
 	Owner           bool   `json:"owner"`
+	Rescanning      bool   `json:"rescanning"`
 	ReadyForSearch  bool   `json:"-"`
 	IndexingMessage string `json:"-"`
 }
@@ -298,4 +299,25 @@ func (c *Client) Status() (Status, error) {
 	}
 	s.ReadyForSearch = true
 	return s, nil
+}
+
+// Rescan asks the daemon to re-read the given folders from disk, or the
+// whole disk when paths is empty. The daemon refuses to stack a second
+// rescan on a running one; busy reports that refusal.
+func (c *Client) Rescan(paths []string) (started bool, busy bool, err error) {
+	if paths == nil {
+		paths = []string{}
+	}
+	line, err := c.roundTrip(map[string]any{"op": "rescan", "paths": paths}, 5*time.Second)
+	if err != nil {
+		return false, false, err
+	}
+	var r struct {
+		Started bool `json:"started"`
+		Busy    bool `json:"busy"`
+	}
+	if err := decode(line, &r); err != nil {
+		return false, false, err
+	}
+	return r.Started, r.Busy, nil
 }

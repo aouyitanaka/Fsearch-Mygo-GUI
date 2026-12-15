@@ -91,6 +91,14 @@ re-sign after replacing an app by hand.
   item (System Settings › General › Login Items) and may need approval; on
   macOS 12 it writes a launch agent. `mygo dev` has no bundle, so it cannot
   register and leaves the setting untouched.
+- **Scan** (menu-bar icon): *Rescan folders…* opens a dialog to paste one
+  folder per line; *Rescan everything* re-lists the whole disk; *Rescan
+  results* re-scans the distinct folders of the current result list (each
+  file's parent, each folder row itself). The bundled fsearch also has
+  `fsearch rescan [path...]` with the same behavior. A rescan is independent
+  of fsearch's `skipped` file, and a second request while one runs is
+  refused instead of stacking two disk crawls. This works around stale
+  entries left behind when fsearch misses FSEvents updates (0.2.2).
 - **Query syntax** is fsearch's. Examples:
   `fsearch 'readme in:~/Developer'`,
   `fsearch 'type:image size:>5mb mtime:<7d'`,
@@ -115,7 +123,8 @@ re-sign after replacing an app by hand.
 | File | |
 | --- | --- |
 | `main.go` | state, view, search flow (debounce, stale answers dropped) |
-| `shell.go` | global shortcut, menu-bar icon, open-at-login, close-to-tray and Dock icon |
+| `shell.go` | global shortcut, menu-bar icon, open-at-login, Scan menu, close-to-tray and Dock icon |
+| `scan.go` | rescan dialog, path parsing, Scan menu actions |
 | `client.go` | fsearch socket client, daemon start-up |
 | `format.go` | sizes, dates, counts |
 | `trash.go` | move files to the Trash (`/usr/bin/trash`, Finder fallback) |
